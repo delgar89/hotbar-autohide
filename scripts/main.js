@@ -81,7 +81,7 @@
       scope: "world",
       config: true,
       type: Boolean,
-      default: false,
+      default: true,
       onChange: async (value) => {
         // To jest faktyczna walidacja zależności, niezależna od wyglądu okna ustawień.
         // Jeżeli Wycisz nie jest ukryty, PIN nie może zastępować Wycisz.
@@ -97,7 +97,7 @@
       scope: "world",
       config: true,
       type: Boolean,
-      default: false,
+      default: true,
       onChange: async (value) => {
         if(value) await resetPinInMuteSlot();
         ensurePinButton();
