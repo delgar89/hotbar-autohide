@@ -35,13 +35,13 @@
 /* Stan widoczny: hotbar wyjechał na miejsce.
    Nie wymuszamy opacity: 1, bo tym ma zarządzać Foundry V14. */
 #hotbar.autohide-collapsed.autohide-visible,
-#hotbar.autohide-collapsed:focus-within {
+#hotbar.autohide-collapsed:not(.autohide-parked):focus-within {
   margin-bottom: var(--_foundry-margin-bottom);
 }
 
 /* Widoczny tryb „przy dolnej krawędzi”. */
 #hotbar.autohide-bottom-edge.autohide-collapsed.autohide-visible,
-#hotbar.autohide-bottom-edge.autohide-collapsed:focus-within {
+#hotbar.autohide-bottom-edge.autohide-collapsed:not(.autohide-parked):focus-within {
   margin-bottom: 0;
 }
 

@@ -4,7 +4,7 @@
   "type": "module",
   "title": "Hotbar Autohide",
   "description": "Automatically hides the hotbar and reveals it when the mouse cursor hovers over the bottom screen area. Includes a pin button.",
-  "version": "1.0",
+  "version": "1.0.1",
   "compatibility": {
     "minimum": "14",
     "verified": "14"

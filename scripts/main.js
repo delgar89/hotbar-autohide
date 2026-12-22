@@ -8,7 +8,11 @@
   const qsa = (s, r=document) => Array.from(r.querySelectorAll(s));
   const localize = (key) => game.i18n.localize(`${MODULE_ID}.${key}`);
 
+  // Poniżej tej wysokości schowanego hotbara nie dałoby się już przywołać kursorem.
+  const MIN_LIP = 4;
+
   const MUTE_BUTTON_SELECTOR = [
+    '[data-action="mute"]',
     '[data-action="muteSounds"]',
     'button[aria-label*="Mute"]',
     'button[aria-label*="Wycisz"]',
@@ -34,7 +38,6 @@
         if(!value){
           clearHideTimer();
           if(isPinned()) await setPinned(false);
-          await forcePinInMuteSlotOffIfUnavailable();
         }
         applyState();
         queueSettingsConfigRefresh(document);
@@ -48,7 +51,7 @@
       config: true,
       type: Number,
       default: 12,
-      range: { min: 0, max: 40, step: 1 },
+      range: { min: MIN_LIP, max: 40, step: 1 },
       onChange: (v) => setLip(v)
     });
 
@@ -81,8 +84,8 @@
       default: false,
       onChange: async (value) => {
         // To jest faktyczna walidacja zależności, niezależna od wyglądu okna ustawień.
-        // Jeżeli Wycisz nie jest ukryty albo autoukrywanie jest wyłączone, PIN nie może zastępować Wycisz.
-        if(!value) await forcePinInMuteSlotOffIfUnavailable();
+        // Jeżeli Wycisz nie jest ukryty, PIN nie może zastępować Wycisz.
+        if(!value) await resetPinInMuteSlot();
         ensurePinButton();
         queueSettingsConfigRefresh(document);
       }
@@ -96,7 +99,7 @@
       type: Boolean,
       default: false,
       onChange: async (value) => {
-        if(value && !pinSlotAvailable()) await forcePinInMuteSlotOffIfUnavailable();
+        if(value) await resetPinInMuteSlot();
         ensurePinButton();
         queueSettingsConfigRefresh(document);
       }
@@ -115,7 +118,7 @@
   });
 
   Hooks.once("ready", async () => {
-    await forcePinInMuteSlotOffIfUnavailable();
+    await resetPinInMuteSlot();
     setLip(game.settings.get(MODULE_ID, "lip"));
     rememberFoundryHotbarMargin();
     ensurePinButton();
@@ -131,7 +134,7 @@
   });
 
   function setLip(px){
-    document.documentElement.style.setProperty("--hotbar-autohide-lip", (Number(px)||0) + "px");
+    document.documentElement.style.setProperty("--hotbar-autohide-lip", Math.max(MIN_LIP, Number(px) || 0) + "px");
   }
 
   function rememberFoundryHotbarMargin(){
@@ -165,8 +168,10 @@
     return autoHideEnabled() && hideMuteButton();
   }
 
-  async function forcePinInMuteSlotOffIfUnavailable(){
-    if(pinSlotAvailable()) return;
+  // Ustawienie jest wspólne dla świata, więc zmienia je tylko aktywny GM i tylko z powodu
+  // innego ustawienia świata. Wyłączone autoukrywanie (ustawienie klienta) nie może go kasować.
+  async function resetPinInMuteSlot(){
+    if(hideMuteButton() || !game.users?.activeGM?.isSelf) return;
     if(!game.settings.get(MODULE_ID, SETTING_PIN_IN_MUTE_SLOT)) return;
 
     try {
@@ -224,6 +229,16 @@
     hb.addEventListener("focusin", showHotbarNow);
     hb.addEventListener("mouseleave", () => scheduleHotbarHide({ respectFocus: false }));
     hb.addEventListener("focusout", () => scheduleHotbarHide({ respectFocus: true }));
+
+    // Podczas przeciągania przeglądarka nie wysyła mouseenter/mouseleave.
+    hb.addEventListener("dragenter", showHotbarNow);
+    hb.addEventListener("dragover", showHotbarNow);
+    hb.addEventListener("dragleave", (event) => {
+      // Przejście między slotami to nie jest opuszczenie hotbara.
+      if(hb.contains(event.relatedTarget)) return;
+      scheduleHotbarHide({ respectFocus: false });
+    });
+    hb.addEventListener("drop", () => scheduleHotbarHide({ respectFocus: false }));
   }
 
   function showHotbarNow(){
@@ -231,6 +246,8 @@
     if(!hb || !shouldAutoCollapse()) return;
 
     clearHideTimer();
+    if(hb.classList.contains("autohide-visible") && !hb.classList.contains("autohide-parked")) return;
+
     // Hotbar przestaje być „zaparkowany”, więc moduł przestaje wymuszać opacity: 0.
     // W stanie rozwiniętym przezroczystość ma znowu kontrolować Foundry V14.
     animateHotbarMarginChange(hb, () => {
@@ -286,7 +303,7 @@
           if(mutation.type !== "childList") continue;
           for(const node of mutation.addedNodes){
             if(!(node instanceof HTMLElement)) continue;
-            if(node.matches?.("#settings-config, .settings-config, form") || node.querySelector?.(`#settings-config, .settings-config, input[name$=".${SETTING_PIN_IN_MUTE_SLOT}"], input[name$=".autoHide"]`)){
+            if(node.querySelector?.(settingInputSelector(SETTING_PIN_IN_MUTE_SLOT))){
               queueSettingsConfigRefresh(document);
               return;
             }
@@ -328,7 +345,6 @@
   function settingInputSelector(key){
     return [
       `input[name="${MODULE_ID}.${key}"]`,
-      `input[name$=".${key}"]`,
       `[data-setting-id="${MODULE_ID}.${key}"] input`,
       `[data-setting-key="${MODULE_ID}.${key}"] input`,
       `[data-setting="${MODULE_ID}.${key}"] input`,
@@ -338,10 +354,7 @@
 
   function findSettingInput(root, key){
     const searchRoot = normalizeRoot(root);
-    const inputs = qsa(settingInputSelector(key), searchRoot);
-    return inputs.find(input => input?.name === `${MODULE_ID}.${key}`)
-      || inputs.find(input => input?.name?.endsWith?.(`.${key}`))
-      || null;
+    return qs(settingInputSelector(key), searchRoot);
   }
 
   function findSettingRow(input, key){
@@ -369,12 +382,8 @@
     slotInput.setAttribute("aria-disabled", String(!enabled));
     slotInput.title = "";
 
-    if(!enabled){
-      slotInput.checked = false;
-      slotInput.dataset.hotbarAutohideForcedOff = "1";
-    } else {
-      delete slotInput.dataset.hotbarAutohideForcedOff;
-    }
+    // Przy samym wyłączonym autoukrywaniu opcja jest tylko wyszarzona, bo jej wartość dotyczy całego świata.
+    if(!hideMuteOn) slotInput.checked = false;
 
     slotRow?.classList.toggle("hotbar-autohide-setting-disabled", !enabled);
     slotRow?.toggleAttribute("aria-disabled", !enabled);
@@ -383,7 +392,7 @@
 
   function isRelevantSettingInput(input, key){
     if(!(input instanceof HTMLInputElement)) return false;
-    return input.name === `${MODULE_ID}.${key}` || input.name?.endsWith?.(`.${key}`);
+    return input.name === `${MODULE_ID}.${key}`;
   }
 
   function onSettingsConfigDocumentChange(event){
@@ -391,10 +400,6 @@
 
     if(isRelevantSettingInput(input, "autoHide")){
       queueSettingsConfigRefresh(document);
-      if(!input.checked){
-        const slotInput = findSettingInput(document, SETTING_PIN_IN_MUTE_SLOT);
-        if(slotInput) slotInput.checked = false;
-      }
       return;
     }
 
@@ -421,19 +426,17 @@
 
     const row = findSettingRow(slotInput, SETTING_PIN_IN_MUTE_SLOT);
     if(row?.contains(event.target) || event.target === slotInput){
-      slotInput.checked = false;
       event.preventDefault();
       event.stopImmediatePropagation();
     }
   }
 
   function onSettingsConfigDocumentSubmit(_event){
-    // Bezpiecznik na zapis: jeżeli w otwartym oknie autoukrywanie albo Wycisz jest odznaczone,
+    // Bezpiecznik na zapis: jeżeli w otwartym oknie ukrywanie Wycisz jest odznaczone,
     // to zależna opcja nie może zostać wysłana jako zaznaczona.
-    if(isPinSlotAvailableInOpenSettings()) return;
+    const hideInput = findSettingInput(document, SETTING_HIDE_MUTE);
     const slotInput = findSettingInput(document, SETTING_PIN_IN_MUTE_SLOT);
-    if(slotInput) slotInput.checked = false;
-    void forcePinInMuteSlotOffIfUnavailable();
+    if(slotInput && hideInput && !hideInput.checked) slotInput.checked = false;
   }
 
   function isPinSlotAvailableInOpenSettings(){
